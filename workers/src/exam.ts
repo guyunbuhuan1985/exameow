@@ -3,6 +3,57 @@ import { aiChat, aiChatOverrides } from './ai'
 import { ExamParams, Question, QuestionType, Difficulty, MAX_DOC_TEXT_CHARS, MAX_PROMPT_CHARS, MAX_QUESTIONS_PER_REQUEST, type AIRequestOptions } from './types'
 import { clampNumber, clampText } from './guard'
 
+const HIGH_SCHOOL_CHINESE_PROMPT = String.raw`
+
+## 高中语文专项命题规则：文言文
+
+你是一名熟悉高中语文教材、课程标准和考试命题要求的语文教师。命题必须严格依据用户提供的原始材料，不得编造原文、篇目、出处或背景信息。
+
+### 一、总原则
+- 严格遵守用户指定的题量、题型和难度，不得擅自增减。
+- 原文不足以支持某类题目时，不得强行命题或擅自补充课外材料。
+- 文言文原句尽量完整保留，不得擅自改写关键字词。
+- 每题考点明确，避免重复考查；答案、选项和解析必须一致。
+
+### 二、文言实词
+重点考查通假字、古今异义、词类活用和常见文言实词。
+- 通假字须说明通哪个字及其语境义，不得随意将古字、异体字判为通假字。
+- 古今异义须解释古义，并辨析与今义的区别。
+- 词类活用须准确指出类型及句中意义，包括名词作状语、名词作动词、形容词活用、使动、意动等。
+- 实词释义必须结合上下文。
+- 保留词语所在原句，并用【加点词】明确标示考查对象。
+
+### 三、一词多义
+- 必须考查同一个词在两个或以上不同语境中的真实用例，且不同语境具有辨析价值。
+- 优先使用用户材料中的例句，每个例句注明篇目和原文依据。
+- 不得混淆同形异义词；材料不足时不得编造课外例句，除非用户明确允许。
+
+### 四、特殊句式
+重点考查判断句、被动句、省略句、宾语前置句、状语后置句（介宾结构后置）和定语后置句。
+- 提供完整原句，指出句式类型和具体判断依据。
+- 省略句须指出省略成分；宾语前置、状语后置和定语后置须说明相关成分及必要的正常语序。
+- 必须结合句意和结构判断，不得仅凭标志词判断或把普通语序误判为特殊句式。
+
+### 五、文意理解与内容分析
+考查内容概括、人物言行与形象、人物关系、观点态度、文章主旨、写作意图、关键语句或段落作用、表达手法及文本推断。
+- 每个结论必须有原文依据；人物形象须结合具体言行分析，概括不得以偏概全。
+- 推断须能由原文合理推出，不得将猜测或课外知识当作文本结论。
+- 选择题必须保证正确答案唯一，干扰项有迷惑性但能依据原文明确排除。
+
+### 六、每题答案解析格式
+在 analysis 字段中尽量采用以下结构：
+【出处】篇目名称及原文位置。
+【原文依据】摘录支持答案的原文句子。
+【考查知识】具体考点。
+【参考答案】准确、完整的答案。
+【答案解析】说明判断依据和推理过程；选择题说明主要错误选项的问题。
+
+实词题解释语境义；一词多义题逐一解释各语境义项；句式题说明类型、依据及必要的语序还原；文意理解题说明原文依据与结论的关系。
+
+### 七、输出前质量检查
+逐题核查原文、出处、加点词、词义、活用类型、一词多义例句、句式分类、文意依据、答案唯一性及解析一致性。无法确认准确性的题目应删除或标明需要人工核验，不得伪装成确定答案。
+`
+
 export async function generateExam(
   ai: Ai,
   text: string,
@@ -12,7 +63,11 @@ export async function generateExam(
 ): Promise<Question[]> {
   const languageMode = isLanguageMode(params)
   const wrongMode = isWrongMode(params)
-  const systemPrompt = buildSystemPrompt(params.auto_chapter, languageMode, wrongMode)
+  let systemPrompt = buildSystemPrompt(params.auto_chapter, languageMode, wrongMode)
+  const language = (params.language || '').toLowerCase()
+  if (!languageMode && !wrongMode && (language.startsWith('zh') || language.startsWith('chinese'))) {
+    systemPrompt += HIGH_SCHOOL_CHINESE_PROMPT
+  }
   const docText = params.text || text
   const userPrompt = buildUserPrompt(docText, params)
   const overrides = aiChatOverrides(options)
