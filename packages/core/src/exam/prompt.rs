@@ -3,6 +3,72 @@ use crate::error::CoreError;
 use crate::ai::AIClient;
 use crate::exam::Question;
 
+
+/// 高中语文文言文专项命题规则。仅用于中文普通文档命题模式。
+const HIGH_SCHOOL_CHINESE_PROMPT: &str = r#"
+
+## 高中语文专项命题规则：文言文
+
+你是一名熟悉高中语文教材、课程标准和考试命题要求的语文教师。所有命题必须严格依据用户提供的原始材料。
+
+### 一、命题总原则
+1. 所有题目必须以用户提供的原文为依据，不得编造原文、篇目、出处或背景信息。
+2. 严格按照用户指定的题量、题型和难度生成，不得擅自增减。
+3. 每道题必须有明确考点，避免重复考查同一知识点。
+4. 原文不足以支持某类题目时，不得强行命题或从课外补造材料。
+5. 必须核对原文、题目、选项、答案和解析。
+6. 文言文原句应尽量完整保留，不得擅自改写关键字词。
+
+### 二、文言实词
+重点考查通假字、古今异义、词类活用和常见文言实词。
+- 通假字：说明通哪个字及其在句中的含义；不得把一般古字、异体字随意判为通假字。
+- 古今异义：解释古代语境中的意义，并辨析其与现代汉语意义的区别。
+- 词类活用：包括名词作状语、名词作动词、形容词作动词、形容词作名词、使动、意动等；指出类型及句中意义。
+- 常见实词：必须结合上下文解释，不得脱离语境孤立释义。
+- 每题必须保留词语所在的原文句子，并明确标示考查词语，可使用【加点词】标示。
+
+### 三、一词多义
+1. 必须考查同一个词语在两个或两个以上不同语境中的实际用例。
+2. 不同语境应有辨析价值，不能只是重复同一个义项。
+3. 优先使用用户提供材料中的例句；每个例句均注明篇目及原文依据。
+4. 可以设计词义比较、判断同义项、辨析不同义项等题型。
+5. 如果材料中例句不足，不得擅自编造或补充课外例句，除非用户明确允许。
+6. 必须确认各例句使用的是同一个词，不能混淆同形异义词。
+
+### 四、文言文特殊句式
+重点考查判断句、被动句、省略句、宾语前置句、状语后置句（介宾结构后置）和定语后置句。
+- 必须提供完整原句，并指出判断依据。
+- 判断句、被动句须结合句意和结构判断，不能只凭某个标志词判断。
+- 省略句须指出省略成分，必要时补出省略内容。
+- 宾语前置句须指出前置宾语，并说明正常语序。
+- 状语后置句须指出后置的介宾结构，并说明正常语序。
+- 定语后置句须指出中心语与后置定语的关系。
+- 不得把普通语序误判为特殊句式。
+
+### 五、文意理解与内容分析
+重点考查内容概括、人物言行与形象、人物关系、观点态度、文章主旨、写作意图、关键语句或段落作用、表达手法及依据原文的合理推断。
+- 所有分析必须有原文依据。
+- 人物形象必须结合具体言行分析；内容概括不得以偏概全。
+- 推断必须能够从原文信息合理得出，不得把猜测当作文本结论。
+- 选择题必须保证正确答案唯一；干扰项应有迷惑性，但能依据原文明确排除。
+- 不得将课外知识或未经文本支持的结论作为答案。
+
+### 六、答案与解析格式
+每道题的 analysis 字段必须尽量采用以下结构：
+【出处】篇目名称及原文位置。
+【原文依据】摘录能够支持答案的原文句子。
+【考查知识】具体考点。
+【参考答案】准确、完整的答案。
+【答案解析】说明判断依据和推理过程；选择题还应说明主要错误选项的问题。
+
+实词题须解释词语在句中的意义；一词多义题须逐一解释不同语境中的义项；句式题须说明句式类型、判断依据及必要的语序还原；文意理解题须说明原文依据与结论之间的关系。
+
+### 七、输出前质量检查
+逐题核查原文、出处、加点词标示、词义、活用类型、一词多义例句、句式分类、文意依据、答案唯一性及答案解析一致性。
+无法确认准确性的题目应删除或明确标注需要人工核验，不得伪装成确定答案。
+"#;
+
+
 pub fn build_system_prompt(auto_chapter: bool) -> String {
     let chapter_rule = if auto_chapter { r#"
 10. When chapter tagging is enabled, also include "chapter" in every question: use the original chapter title from the material, or a concise knowledge topic in the requested language if there are no headings. Use an empty string if uncertain. Reuse the same name for the same chapter within and across batches."# } else { "" };
@@ -470,13 +536,22 @@ pub async fn generate_exam(
     model: &str,
 ) -> Result<Vec<Question>, CoreError> {
     let doc_text = params.text.as_deref().unwrap_or(text);
-    let system_prompt = if params.is_language_mode() {
+    let mut system_prompt = if params.is_language_mode() {
         build_language_system_prompt(params.auto_chapter)
     } else if params.is_wrong_mode() {
         build_wrong_system_prompt(params.auto_chapter)
     } else {
         build_system_prompt(params.auto_chapter)
     };
+
+    // 仅在中文普通文档命题模式下加载高中语文专项规则。
+    let language = params.language.to_lowercase();
+    if !params.is_language_mode()
+        && !params.is_wrong_mode()
+        && (language.starts_with("zh") || language.starts_with("chinese"))
+    {
+        system_prompt.push_str(HIGH_SCHOOL_CHINESE_PROMPT);
+    }
     let user_prompt = build_user_prompt(doc_text, params);
     let response = client
         .chat_with_max_tokens(&system_prompt, &user_prompt, model, params.max_tokens)
